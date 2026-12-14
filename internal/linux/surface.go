@@ -200,6 +200,8 @@ type surface struct {
 	// input context has the focus, which syncIM keeps to a text input
 	// the content focuses with input methods on.
 	focused, imFocused bool
+	imCursor           gdkRectangle
+	imCursorSet        bool
 	// lastKey is a copy of the last key press, which a context menu the
 	// key opens shows for.
 	lastKey ptr
@@ -762,13 +764,17 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 	active, caret := t.Active, t.Caret
 	if s.textInput && (!active || s.input.Client != t.Client || t.NoInputMethod) {
 		s.clientComposition.Reset()
+		s.imCursorSet = false
 		gtkIMContextReset(s.im)
 	}
 	s.input = t
 	s.textInput, s.caret = active, caret
-	if active {
+	if active && !t.NoInputMethod {
 		r := gdkRectangle{X: int32(caret.X), Y: int32(caret.Y), Width: max(int32(caret.W), 1), Height: int32(caret.H + 0.5)}
-		gtkIMContextSetCursorLoc(s.im, &r)
+		if !s.imCursorSet || s.imCursor != r {
+			s.imCursor, s.imCursorSet = r, true
+			gtkIMContextSetCursorLoc(s.im, &r)
+		}
 	}
 	s.syncIM()
 }
@@ -789,6 +795,7 @@ func (s *surface) syncIM() {
 	if want {
 		gtkIMContextFocusIn(s.im)
 	} else {
+		s.imCursorSet = false
 		gtkIMContextFocusOut(s.im)
 	}
 }
@@ -1277,6 +1284,7 @@ func initSurfaceCallbacks() {
 	// has them: fcitx5's disconnects from it.
 	cbSurfaceUnrealize = purego.NewCallback(func(widget, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
+			s.imCursorSet = false
 			gtkIMContextSetClientWindow(s.im, 0)
 		}
 	})
