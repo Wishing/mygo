@@ -268,10 +268,14 @@ var wlSurfaceDamage struct {
 // (cairo's clip in the toplevel's draw signal), with what the age of the
 // back buffer had it repaint too.
 func (w *window) damageGLPaint(cr ptr) {
-	if gtkWidgetGetScaleFactor(w.win) < 2 {
+	if w.b == nil || w.b.waylandSurface == nil || gtkWidgetGetScaleFactor(w.win) < 2 {
 		return
 	}
-	wl := w.b.waylandSurface(gtkWidgetGetWindow(w.win))
+	win := gtkWidgetGetWindow(w.win)
+	if win == 0 {
+		return
+	}
+	wl := w.b.waylandSurface(win)
 	d := &wlSurfaceDamage
 	d.once.Do(func() {
 		if lib, err := purego.Dlopen("libwayland-client.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL); err == nil {
@@ -284,6 +288,9 @@ func (w *window) damageGLPaint(cr ptr) {
 	var x0, y0, x1, y1 float64
 	cairoClipExtents(cr, &x0, &y0, &x1, &y1)
 	r := image.Rect(int(math.Floor(x0)), int(math.Floor(y0)), int(math.Ceil(x1)), int(math.Ceil(y1)))
+	if aw, ah := int(gtkWidgetGetAllocatedWidth(w.win)), int(gtkWidgetGetAllocatedHeight(w.win)); aw > 0 && ah > 0 {
+		r = r.Intersect(image.Rect(0, 0, aw, ah))
+	}
 	if r.Empty() {
 		return
 	}

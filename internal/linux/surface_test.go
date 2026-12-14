@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"image"
 	"testing"
 	"unsafe"
 )
@@ -82,5 +83,69 @@ func TestSetRefreshInterval(t *testing.T) {
 	}
 	if *timings != ([12]int64{}) || refreshIntervalAt != -1 {
 		t.Fatalf("timings %v, offset %d", *timings, refreshIntervalAt)
+	}
+}
+
+func TestDamageGLPaintGuard(t *testing.T) {
+	origScale := gtkWidgetGetScaleFactor
+	origGetWin := gtkWidgetGetWindow
+	origAllocW := gtkWidgetGetAllocatedWidth
+	origAllocH := gtkWidgetGetAllocatedHeight
+	origClip := cairoClipExtents
+	origHook := testGLDamage
+	origMarshal := wlSurfaceDamage.marshal
+	t.Cleanup(func() {
+		gtkWidgetGetScaleFactor = origScale
+		gtkWidgetGetWindow = origGetWin
+		gtkWidgetGetAllocatedWidth = origAllocW
+		gtkWidgetGetAllocatedHeight = origAllocH
+		cairoClipExtents = origClip
+		testGLDamage = origHook
+		wlSurfaceDamage.marshal = origMarshal
+	})
+
+	gtkWidgetGetScaleFactor = func(ptr) int32 { return 2 }
+	gtkWidgetGetWindow = func(ptr) ptr { return 0x1234 }
+	gtkWidgetGetAllocatedWidth = func(ptr) int32 { return 800 }
+	gtkWidgetGetAllocatedHeight = func(ptr) int32 { return 600 }
+
+	// X11 / non-Wayland backend has nil waylandSurface: must not panic.
+	wNoWayland := &window{b: &Backend{}, win: 0x100}
+	wNoWayland.damageGLPaint(0x200)
+
+	// Unrealized toplevel (GdkWindow == 0): waylandSurface must not be called.
+	calledWL := false
+	wZeroWin := &window{
+		b:   &Backend{waylandSurface: func(ptr) ptr { calledWL = true; return 0 }},
+		win: 0x100,
+	}
+	gtkWidgetGetWindow = func(ptr) ptr { return 0 }
+	wZeroWin.damageGLPaint(0x200)
+	if calledWL {
+		t.Fatal("waylandSurface called with null GdkWindow")
+	}
+
+	// Clip extents extending outside the window are clamped to [0, allocW] x [0, allocH].
+	gtkWidgetGetWindow = func(ptr) ptr { return 0x1234 }
+	cairoClipExtents = func(_ ptr, x0, y0, x1, y1 *float64) {
+		*x0, *y0, *x1, *y1 = -12.5, -4.0, 900.2, 650.0
+	}
+	var gotRect image.Rectangle
+	var gotArgs [4]uint64
+	testGLDamage = func(_ *window, r image.Rectangle) { gotRect = r }
+	wlSurfaceDamage.once.Do(func() {})
+	wlSurfaceDamage.marshal = func(_ ptr, _ uint32, args *[4]uint64) { gotArgs = *args }
+
+	wWayland := &window{
+		b:   &Backend{waylandSurface: func(ptr) ptr { return 0x5678 }},
+		win: 0x100,
+	}
+	wWayland.damageGLPaint(0x200)
+	want := image.Rect(0, 0, 800, 600)
+	if gotRect != want {
+		t.Fatalf("clamped damage rect = %v, want %v", gotRect, want)
+	}
+	if gotArgs != ([4]uint64{0, 0, 800, 600}) {
+		t.Fatalf("marshalled args = %v, want [0 0 800 600]", gotArgs)
 	}
 }
