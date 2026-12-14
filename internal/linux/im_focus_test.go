@@ -48,3 +48,32 @@ func TestIMFocusFollowsTextInput(t *testing.T) {
 		}
 	}
 }
+
+func TestIMCursorRectBounds(t *testing.T) {
+	in, out, reset, loc := gtkIMContextFocusIn, gtkIMContextFocusOut, gtkIMContextReset, gtkIMContextSetCursorLoc
+	t.Cleanup(func() {
+		gtkIMContextFocusIn, gtkIMContextFocusOut, gtkIMContextReset, gtkIMContextSetCursorLoc = in, out, reset, loc
+	})
+	var got gdkRectangle
+	gtkIMContextFocusIn = func(ptr) {}
+	gtkIMContextFocusOut = func(ptr) {}
+	gtkIMContextReset = func(ptr) {}
+	gtkIMContextSetCursorLoc = func(_ ptr, r *gdkRectangle) { got = *r }
+
+	s, _ := keySurface(t)
+	s.focusIn()
+	for _, tc := range []struct {
+		name  string
+		caret platform.RectF
+		want  gdkRectangle
+	}{
+		{"normal", platform.RectF{X: 12, Y: 34, W: 2, H: 18.6}, gdkRectangle{X: 12, Y: 34, Width: 2, Height: 19}},
+		{"zero size", platform.RectF{X: 5, Y: 6, W: 0, H: 0}, gdkRectangle{X: 5, Y: 6, Width: 1, Height: 1}},
+		{"negative coords and size", platform.RectF{X: -10, Y: -20, W: -3, H: -8}, gdkRectangle{X: 0, Y: 0, Width: 1, Height: 1}},
+	} {
+		s.SetTextInput(platform.TextInputState{Active: true, Caret: tc.caret})
+		if got != tc.want {
+			t.Errorf("%s: cursor rect = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -767,10 +767,21 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 	s.input = t
 	s.textInput, s.caret = active, caret
 	if active {
-		r := gdkRectangle{X: int32(caret.X), Y: int32(caret.Y), Width: max(int32(caret.W), 1), Height: int32(caret.H + 0.5)}
+		r := imCursorRect(caret)
 		gtkIMContextSetCursorLoc(s.im, &r)
 	}
 	s.syncIM()
+}
+
+// imCursorRect converts a caret rectangle to a valid non-negative GdkRectangle
+// with positive width and height for gtk_im_context_set_cursor_location.
+func imCursorRect(caret platform.RectF) gdkRectangle {
+	return gdkRectangle{
+		X:      max(int32(caret.X), 0),
+		Y:      max(int32(caret.Y), 0),
+		Width:  max(int32(caret.W), 1),
+		Height: max(int32(caret.H+0.5), 1),
+	}
 }
 
 // syncIM gives the input context the focus while the area has the keyboard
