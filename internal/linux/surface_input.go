@@ -4,6 +4,7 @@ package linux
 
 import (
 	"sync"
+	"unicode/utf8"
 
 	"github.com/ebitengine/purego"
 
@@ -75,19 +76,48 @@ func initSystemSurface() {
 	})
 }
 
+// maxSurroundingBytes is the Wayland zwp_text_input_v3 limit for surrounding text.
+const maxSurroundingBytes = 4000
+
 // surrounding returns the text around the caret that input methods see,
 // and the caret's byte offset in it: the end of the selection.
 func (s *surface) surrounding() (string, int) {
 	if c := s.input.Client; c != nil {
 		context := platform.ClientTextContext(c)
-		return context.Text, platform.UTF16ByteOffset(context.Text, context.Caret)
+		return clampSurrounding(context.Text, platform.UTF16ByteOffset(context.Text, context.Caret))
 	}
 	text, cursor := s.input.Text, 0
 	for i := range text {
 		if cursor == s.input.End {
-			return text, i
+			return clampSurrounding(text, i)
 		}
 		cursor++
 	}
-	return text, len(text)
+	return clampSurrounding(text, len(text))
+}
+
+// clampSurrounding keeps surrounding text within maxSurroundingBytes on valid
+// UTF-8 rune boundaries around cursor, returning the sliced text and adjusted
+// byte offset.
+func clampSurrounding(text string, cursor int) (string, int) {
+	cursor = max(0, min(cursor, len(text)))
+	for cursor > 0 && cursor < len(text) && !utf8.RuneStart(text[cursor]) {
+		cursor--
+	}
+	if len(text) <= maxSurroundingBytes {
+		return text, cursor
+	}
+	start := max(0, cursor-maxSurroundingBytes/2)
+	end := start + maxSurroundingBytes
+	if end > len(text) {
+		end = len(text)
+		start = max(0, end-maxSurroundingBytes)
+	}
+	for start < cursor && !utf8.RuneStart(text[start]) {
+		start++
+	}
+	for end > cursor && end < len(text) && !utf8.RuneStart(text[end]) {
+		end--
+	}
+	return text[start:end], cursor - start
 }
