@@ -766,11 +766,11 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 	}
 	s.input = t
 	s.textInput, s.caret = active, caret
-	if active {
+	s.syncIM()
+	if s.imFocused {
 		r := gdkRectangle{X: int32(caret.X), Y: int32(caret.Y), Width: max(int32(caret.W), 1), Height: int32(caret.H + 0.5)}
 		gtkIMContextSetCursorLoc(s.im, &r)
 	}
-	s.syncIM()
 }
 
 // syncIM gives the input context the focus while the area has the keyboard

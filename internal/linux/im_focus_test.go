@@ -48,3 +48,42 @@ func TestIMFocusFollowsTextInput(t *testing.T) {
 		}
 	}
 }
+
+func TestIMFocusBeforeCursorLocation(t *testing.T) {
+	in, out, reset, loc := gtkIMContextFocusIn, gtkIMContextFocusOut, gtkIMContextReset, gtkIMContextSetCursorLoc
+	t.Cleanup(func() {
+		gtkIMContextFocusIn, gtkIMContextFocusOut, gtkIMContextReset, gtkIMContextSetCursorLoc = in, out, reset, loc
+	})
+	var calls []string
+	gtkIMContextFocusIn = func(ptr) { calls = append(calls, "in") }
+	gtkIMContextFocusOut = func(ptr) { calls = append(calls, "out") }
+	gtkIMContextReset = func(ptr) { calls = append(calls, "reset") }
+	gtkIMContextSetCursorLoc = func(ptr, *gdkRectangle) { calls = append(calls, "loc") }
+
+	s, _ := keySurface(t)
+	caret := platform.RectF{X: 10, Y: 20, W: 2, H: 16}
+
+	// Surface does not have keyboard focus yet: neither focus_in nor cursor location should fire.
+	s.SetTextInput(platform.TextInputState{Active: true, Caret: caret})
+	if len(calls) != 0 {
+		t.Fatalf("unfocused surface got %v, want empty", calls)
+	}
+
+	// Reset state and gain keyboard focus first, then focus text input.
+	s.SetTextInput(platform.TextInputState{})
+	calls = nil
+	s.focusIn()
+	s.SetTextInput(platform.TextInputState{Active: true, Caret: caret})
+	want := []string{"in", "loc"}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("focus text input got %v, want %v", calls, want)
+	}
+
+	// Turning off input methods should reset and focus_out without updating cursor location.
+	calls = nil
+	s.SetTextInput(platform.TextInputState{Active: true, NoInputMethod: true, Caret: caret})
+	want = []string{"reset", "out"}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("NoInputMethod got %v, want %v", calls, want)
+	}
+}
