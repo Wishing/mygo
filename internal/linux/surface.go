@@ -767,7 +767,16 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 	s.input = t
 	s.textInput, s.caret = active, caret
 	if active {
-		r := gdkRectangle{X: int32(caret.X), Y: int32(caret.Y), Width: max(int32(caret.W), 1), Height: int32(caret.H + 0.5)}
+		var at gdkRectangle
+		if s.area != 0 && gtkWidgetGetHasWindow != nil && gtkWidgetGetAllocation != nil && !gtkWidgetGetHasWindow(s.area) {
+			gtkWidgetGetAllocation(s.area, &at)
+		}
+		r := gdkRectangle{
+			X:      at.X + int32(caret.X),
+			Y:      at.Y + int32(caret.Y),
+			Width:  max(int32(caret.W), 1),
+			Height: int32(caret.H + 0.5),
+		}
 		gtkIMContextSetCursorLoc(s.im, &r)
 	}
 	s.syncIM()
@@ -1282,7 +1291,10 @@ func initSurfaceCallbacks() {
 	})
 	cbSurfaceRealize = purego.NewCallback(func(widget, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
-			gtkIMContextSetClientWindow(s.im, s.eventWindow())
+			// Bind the input context to the area's host GdkWindow rather than
+			// GtkGLArea's input-only child window, avoiding Wayland/Fcitx5 issues
+			// on GDK_INPUT_ONLY subwindows.
+			gtkIMContextSetClientWindow(s.im, gtkWidgetGetWindow(s.area))
 			if s.layers != 0 {
 				s.shape() // the new window has none
 			}

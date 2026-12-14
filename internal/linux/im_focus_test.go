@@ -48,3 +48,39 @@ func TestIMFocusFollowsTextInput(t *testing.T) {
 		}
 	}
 }
+
+func TestIMCursorOffsetWithoutOwnWindow(t *testing.T) {
+	in, out, reset, loc := gtkIMContextFocusIn, gtkIMContextFocusOut, gtkIMContextReset, gtkIMContextSetCursorLoc
+	origHasWin, origAlloc := gtkWidgetGetHasWindow, gtkWidgetGetAllocation
+	t.Cleanup(func() {
+		gtkIMContextFocusIn, gtkIMContextFocusOut, gtkIMContextReset, gtkIMContextSetCursorLoc = in, out, reset, loc
+		gtkWidgetGetHasWindow, gtkWidgetGetAllocation = origHasWin, origAlloc
+	})
+	var got gdkRectangle
+	gtkIMContextFocusIn = func(ptr) {}
+	gtkIMContextFocusOut = func(ptr) {}
+	gtkIMContextReset = func(ptr) {}
+	gtkIMContextSetCursorLoc = func(_ ptr, r *gdkRectangle) { got = *r }
+	gtkWidgetGetAllocation = func(_ ptr, r *gdkRectangle) {
+		*r = gdkRectangle{X: 12, Y: 40, Width: 800, Height: 600}
+	}
+
+	s, _ := keySurface(t)
+	s.area = 0x100
+	s.focusIn()
+	caret := platform.RectF{X: 20, Y: 10, W: 2, H: 16}
+
+	// GtkGLArea (has_window == false): cursor rect is translated into host GdkWindow coordinates.
+	gtkWidgetGetHasWindow = func(ptr) bool { return false }
+	s.SetTextInput(platform.TextInputState{Active: true, Caret: caret})
+	if want := (gdkRectangle{X: 32, Y: 50, Width: 2, Height: 16}); got != want {
+		t.Fatalf("no-window widget cursor rect = %+v, want %+v", got, want)
+	}
+
+	// GtkDrawingArea (has_window == true): cursor rect stays in widget-local coordinates.
+	gtkWidgetGetHasWindow = func(ptr) bool { return true }
+	s.SetTextInput(platform.TextInputState{Active: true, Caret: caret})
+	if want := (gdkRectangle{X: 20, Y: 10, Width: 2, Height: 16}); got != want {
+		t.Fatalf("own-window widget cursor rect = %+v, want %+v", got, want)
+	}
+}
