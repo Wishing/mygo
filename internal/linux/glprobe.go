@@ -123,6 +123,21 @@ func loadGDKGL() bool {
 	return g.ok
 }
 
+// glESOrder returns the OpenGL ES vs desktop OpenGL attempt order for GDK_GL.
+// When GDK_GL explicitly requests gles (e.g. GDK_GL=gles or GDK_GL=gles,always),
+// try OpenGL ES 3.0 directly instead of probing desktop OpenGL 3.3 first.
+func glESOrder(gdkGL string, canES bool) []bool {
+	if canES {
+		for tok := range strings.SplitSeq(gdkGL, ",") {
+			if strings.EqualFold(strings.TrimSpace(tok), "gles") {
+				return []bool{true}
+			}
+		}
+		return []bool{false, true}
+	}
+	return []bool{false}
+}
+
 // glContext makes and realizes an OpenGL context for a GdkWindow, as the
 // renderer draws with: OpenGL 3.3, else OpenGL ES 3.0, for GPUs with
 // OpenGL ES alone and GDK_GL=gles. It returns the context, or the GError of
@@ -132,10 +147,7 @@ func glContext(win ptr) (ctx, gerr ptr) {
 		return 0, 0
 	}
 	g := &gdkGL
-	for _, es := range []bool{false, true} {
-		if es && g.setUseES == nil {
-			break
-		}
+	for _, es := range glESOrder(os.Getenv("GDK_GL"), g.setUseES != nil) {
 		if gerr != 0 {
 			gErrorFree(gerr)
 			gerr = 0
