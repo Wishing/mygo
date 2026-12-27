@@ -45,6 +45,7 @@ var (
 	gstBusTimedPopFiltered   func(bus uintptr, timeout uint64, types uint32) uintptr
 	gstMessageParseError     func(msg uintptr, err, debug *uintptr)
 	gstMessageParseBuffering func(msg uintptr, percent *int32)
+	gstMiniObjectRef         func(obj uintptr) uintptr
 	gstMiniObjectUnref       func(obj uintptr)
 	gstObjectUnref           func(obj uintptr)
 	gstElementSeek           func(el uintptr, rate float64, format, flags, startType int32, start int64, stopType int32, stop int64) bool
@@ -189,6 +190,7 @@ func loadGStreamer() error {
 		purego.RegisterLibFunc(&gstQueryNewBuffering, gst, "gst_query_new_buffering")
 		purego.RegisterLibFunc(&gstQueryParseBufferingPercent, gst, "gst_query_parse_buffering_percent")
 		purego.RegisterLibFunc(&gstElementQuery, gst, "gst_element_query")
+		purego.RegisterLibFunc(&gstMiniObjectRef, gst, "gst_mini_object_ref")
 		purego.RegisterLibFunc(&gstMiniObjectUnref, gst, "gst_mini_object_unref")
 		purego.RegisterLibFunc(&gstObjectUnref, gst, "gst_object_unref")
 		purego.RegisterLibFunc(&gstElementSeek, gst, "gst_element_seek")
@@ -333,6 +335,17 @@ type gstEngine struct {
 	closed     bool
 	lastPosNs  int64
 	durationNs int64
+
+	// Cached caps metadata for the pull goroutine (retained via gstMiniObjectRef).
+	lastCaps   uintptr
+	capsW      int
+	capsH      int
+	capsRng    uint32
+	capsMatrix uint32
+	capsFpsN   int32
+	capsFpsD   int32
+	capsOffset [2]uintptr
+	capsStride [2]int
 }
 
 // gstFrame is a frame of the ring: NV12 planes in Go memory.
@@ -481,17 +494,29 @@ func (e *gstEngine) take(sample uintptr) {
 	if buf == 0 || caps == 0 {
 		return
 	}
-	info := gstVideoInfoNew()
-	defer gstVideoInfoFree(info)
-	if !gstVideoInfoFromCaps(info, caps) {
-		return
+	if caps != e.lastCaps {
+		info := gstVideoInfoNew()
+		ok := gstVideoInfoFromCaps(info, caps)
+		if !ok {
+			gstVideoInfoFree(info)
+			return
+		}
+		vi := unsafe.Slice((*byte)(cptr(info)), 152)
+		e.capsW, e.capsH = int(int32(le32(vi[16:]))), int(int32(le32(vi[20:])))
+		e.capsRng, e.capsMatrix = le32(vi[40:]), le32(vi[44:])
+		e.capsFpsN, e.capsFpsD = int32(le32(vi[64:])), int32(le32(vi[68:]))
+		e.capsOffset = [2]uintptr{uintptr(le64(vi[72:])), uintptr(le64(vi[80:]))}
+		e.capsStride = [2]int{int(int32(le32(vi[104:]))), int(int32(le32(vi[108:])))}
+		gstVideoInfoFree(info)
+		if e.lastCaps != 0 {
+			gstMiniObjectUnref(e.lastCaps)
+		}
+		e.lastCaps = gstMiniObjectRef(caps)
 	}
-	vi := unsafe.Slice((*byte)(cptr(info)), 152)
-	w, h := int(int32(le32(vi[16:]))), int(int32(le32(vi[20:])))
-	rng, matrix := le32(vi[40:]), le32(vi[44:])
-	fpsN, fpsD := int32(le32(vi[64:])), int32(le32(vi[68:]))
-	offset := [2]uintptr{uintptr(le64(vi[72:])), uintptr(le64(vi[80:]))}
-	stride := [2]int{int(int32(le32(vi[104:]))), int(int32(le32(vi[108:])))}
+	w, h := e.capsW, e.capsH
+	rng, matrix := e.capsRng, e.capsMatrix
+	fpsN, fpsD := e.capsFpsN, e.capsFpsD
+	offset, stride := e.capsOffset, e.capsStride
 	if meta := gstBufferGetVideoMeta(buf); meta != 0 {
 		m := unsafe.Slice((*byte)(cptr(meta)), 96)
 		offset = [2]uintptr{uintptr(le64(m[48:])), uintptr(le64(m[56:]))}
@@ -532,9 +557,7 @@ func (e *gstEngine) take(sample uintptr) {
 			s.Planes[p].Pix = make([]byte, n)
 		}
 		dst := s.Planes[p].Pix[:n]
-		for y := range pl.rows {
-			copy(dst[y*pl.rowBytes:][:pl.rowBytes], data[offset[p]+uintptr(y*stride[p]):][:pl.rowBytes])
-		}
+		copyPlane(dst, data[offset[p]:], pl.rowBytes, stride[p], pl.rows)
 		s.Planes[p] = scene.Plane{Pix: dst, Stride: pl.rowBytes}
 	}
 
@@ -578,6 +601,19 @@ func le32(b []byte) uint32 {
 	return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
 }
 func le64(b []byte) uint64 { return uint64(le32(b)) | uint64(le32(b[4:]))<<32 }
+
+func copyPlane(dst, src []byte, rowBytes, stride, rows int) {
+	if rowBytes <= 0 || rows <= 0 {
+		return
+	}
+	if stride == rowBytes {
+		copy(dst[:rowBytes*rows], src[:rowBytes*rows])
+		return
+	}
+	for y := range rows {
+		copy(dst[y*rowBytes:][:rowBytes], src[y*stride:][:rowBytes])
+	}
+}
 
 // messages reads what the pipeline reports: that it prerolled, its end,
 // an error, a stream's buffering.
@@ -989,6 +1025,10 @@ func (e *gstEngine) Close() error {
 }
 
 func (e *gstEngine) free() {
+	if e.lastCaps != 0 {
+		gstMiniObjectUnref(e.lastCaps)
+		e.lastCaps = 0
+	}
 	if e.bus != 0 {
 		gstObjectUnref(e.bus)
 		e.bus = 0

@@ -290,3 +290,22 @@ func TestGstUnseenPowerSave(t *testing.T) {
 		t.Fatal("expected Frame() to clear unseen power-save state")
 	}
 }
+
+func TestCopyPlane(t *testing.T) {
+	t.Parallel()
+	// Contiguous (stride == rowBytes)
+	src := []byte{1, 2, 3, 4, 5, 6}
+	dst := make([]byte, 6)
+	copyPlane(dst, src, 3, 3, 2)
+	if !bytes.Equal(dst, src) {
+		t.Fatalf("contiguous copyPlane = %v, want %v", dst, src)
+	}
+
+	// Strided (stride > rowBytes)
+	srcStrided := []byte{1, 2, 3, 99, 4, 5, 6, 99}
+	dstStrided := make([]byte, 6)
+	copyPlane(dstStrided, srcStrided, 3, 4, 2)
+	if !bytes.Equal(dstStrided, []byte{1, 2, 3, 4, 5, 6}) {
+		t.Fatalf("strided copyPlane = %v, want [1 2 3 4 5 6]", dstStrided)
+	}
+}
