@@ -78,8 +78,13 @@ type unseenTracker interface {
 	setOnUnseen(fn func())
 }
 
+type volumeBooster interface {
+	setVolumeBoost(gain float64)
+}
+
 var (
 	unseenPlayers    sync.Map // *ui.VideoPlayer -> unseenTracker
+	volumeBoosters   sync.Map // *ui.VideoPlayer -> volumeBooster
 	directProxyCalls atomic.Uint64
 )
 
@@ -106,6 +111,20 @@ func OnUnseen(p *ui.VideoPlayer, fn func()) {
 	}
 }
 
+// SetVolumeBoost sets a gain above 1.0 (clamped to [0, 10]) on backends that
+// support software/pipeline volume boost (e.g. GStreamer on Linux), returning
+// true when supported.
+func SetVolumeBoost(p *ui.VideoPlayer, gain float64) bool {
+	if p == nil {
+		return false
+	}
+	if v, ok := volumeBoosters.Load(p); ok {
+		v.(volumeBooster).setVolumeBoost(gain)
+		return true
+	}
+	return false
+}
+
 // DirectProxyCalls returns how many times Media Foundation invoked the
 // loopback direct-proxy locator factory in this process.
 func DirectProxyCalls() uint64 {
@@ -121,6 +140,9 @@ func open(s source) (*ui.VideoPlayer, error) {
 	if t, ok := e.(unseenTracker); ok {
 		unseenPlayers.Store(vp, t)
 		t.bindPlayer(vp)
+	}
+	if b, ok := e.(volumeBooster); ok {
+		volumeBoosters.Store(vp, b)
 	}
 	return vp, nil
 }

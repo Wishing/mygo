@@ -309,3 +309,17 @@ func TestCopyPlane(t *testing.T) {
 		t.Fatalf("strided copyPlane = %v, want [1 2 3 4 5 6]", dstStrided)
 	}
 }
+
+func TestGstVolumeBoost(t *testing.T) {
+	if SetVolumeBoost(nil, 2.0) {
+		t.Fatal("SetVolumeBoost(nil) = true, want false")
+	}
+	p, err := OpenData(rgbWebM)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer p.Close()
+	if !SetVolumeBoost(p, 2.5) {
+		t.Fatal("SetVolumeBoost(p, 2.5) = false, want true on Linux GStreamer")
+	}
+}
